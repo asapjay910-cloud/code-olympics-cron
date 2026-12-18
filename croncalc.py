@@ -330,3 +330,68 @@ def _first_of_next_month(candidate: datetime) -> datetime:
 def parse(expression: str) -> CronExpression:
     """Parse and validate a 5-field cron expression."""
     return CronExpression(expression)
+
+
+def main(argv=None) -> int:
+    """CLI: croncalc '<expression>' [--from ISO-TIME] [-n COUNT].
+
+    Exit codes: 0 success, 1 no fire time within horizon,
+    2 invalid expression / arguments. Errors go to stderr, never a
+    traceback.
+    """
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="croncalc",
+        description="Next fire times for a 5-field cron expression "
+                    "(minute hour day-of-month month day-of-week). "
+                    "Next run is strictly after the start time.",
+    )
+    parser.add_argument("expression", help="e.g. '0 0 29 2 *'")
+    parser.add_argument(
+        "--from", dest="start", default=None, metavar="ISO-TIME",
+        help="start time, e.g. 2027-01-01T00:00 (default: now)",
+    )
+    parser.add_argument(
+        "-n", "--count", type=int, default=5,
+        help=f"number of runs to print, 1-{MAX_NEXT_N} (default: 5)",
+    )
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # argparse already printed usage/help
+        return int(exc.code or 0)
+
+    if args.start is None:
+        start = datetime.now()
+    else:
+        text = args.start.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            start = datetime.fromisoformat(text)
+        except ValueError:
+            print(
+                f"error: --from {args.start!r} is not an ISO date/time "
+                f"(try 2027-01-01T00:00)",
+                file=sys.stderr,
+            )
+            return 2
+
+    try:
+        expression = parse(args.expression)
+        runs = expression.next_n(start, args.count)
+    except NoFireTimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except (CronError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    for run in runs:
+        print(run.strftime("%Y-%m-%d %H:%M"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
